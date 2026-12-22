@@ -1,5 +1,6 @@
 mod archive;
 mod args;
+mod interactive;
 mod journal;
 mod meta;
 mod output;
@@ -21,6 +22,7 @@ use std::{
 use template::Template;
 
 static INTERRUPTED: AtomicBool = AtomicBool::new(false);
+static RUNNING: AtomicBool = AtomicBool::new(false);
 
 fn check_interrupt() -> Result<(), Box<dyn Error>> {
     if INTERRUPTED.load(Ordering::SeqCst) {
@@ -268,16 +270,30 @@ fn undo(path: &str) -> Result<bool, Box<dyn Error>> {
 
 fn main() -> ExitCode {
     let tokens: Vec<String> = std::env::args().skip(1).collect();
-    if tokens.first().is_none_or(|t| t == "?") {
+    if tokens.first().is_some_and(|t| t == "?") {
         print!("{}", args::HELP);
         return ExitCode::SUCCESS;
     }
+    // 执行中按 Ctrl+C 走回滚；交互模式等待输入时直接退出
+    let handler = ctrlc::set_handler(|| {
+        if RUNNING.load(Ordering::SeqCst) {
+            INTERRUPTED.store(true, Ordering::SeqCst);
+        } else {
+            std::process::exit(130);
+        }
+    });
+    if let Err(e) = handler {
+        eprintln!("[ERROR] {e}");
+        return ExitCode::from(2);
+    }
+    if tokens.is_empty() {
+        interactive::run();
+        return ExitCode::SUCCESS;
+    }
+    RUNNING.store(true, Ordering::SeqCst);
     let result = match tokens.as_slice() {
         [flag, path] if flag == "--undo" => undo(path),
-        _ => ctrlc::set_handler(|| INTERRUPTED.store(true, Ordering::SeqCst))
-            .map_err(Into::into)
-            .and_then(|()| args::parse(&tokens).map_err(Into::into))
-            .and_then(run),
+        _ => args::parse(&tokens).map_err(Into::into).and_then(run),
     };
     match result {
         Ok(false) => ExitCode::SUCCESS,

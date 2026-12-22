@@ -14,6 +14,7 @@ enum Piece {
 pub struct Template {
     pieces: Vec<Piece>,
     directory_only: bool,
+    append_ext: bool, // 最后一段是基础名，需要补原扩展名
 }
 
 impl Template {
@@ -54,10 +55,11 @@ impl Template {
             pieces.push(Piece::Text(text));
         }
         let ends_with_ext = matches!(pieces.as_slice(), [.., Piece::Text(t), Piece::Var("EXT")] if t.ends_with('.'));
-        if !directory_only && !ends_with_ext {
-            return Err("-m 模板必须以 / 结尾（目录），或以 .[EXT] 结尾（完整文件名）".into());
+        if pieces.is_empty() {
+            return Err("-m 模板不能为空".into());
         }
-        Ok(Self { pieces, directory_only })
+        let append_ext = !directory_only && !ends_with_ext;
+        Ok(Self { pieces, directory_only, append_ext })
     }
 
     pub fn uses(&self, var: &str) -> bool {
@@ -105,6 +107,12 @@ impl Template {
             };
             out.push_str(&sanitize(value.as_deref().unwrap_or("")));
         }
+        if self.append_ext {
+            if let Some(ext) = os(src.extension()) {
+                out.push('.');
+                out.push_str(&sanitize(&ext));
+            }
+        }
         let mut path = PathBuf::from(out);
         if self.directory_only {
             path.push(src.file_name().unwrap_or_default());
@@ -133,7 +141,8 @@ mod tests {
         let t = Template::parse("./D/[YEAR]_[MONTH]/[MODEL]/[[x]]_[BASENAME].[EXT]").unwrap();
         assert_eq!(t.render(Path::new("p/a.jpg"), &meta, ""), PathBuf::from("./D/2026_03/A_B/[x]_a.jpg"));
         assert_eq!(t.root(), PathBuf::from("./D/"));
-        assert!(Template::parse("out/[DATE]").is_err());
+        let base = Template::parse("out/[DATE]").unwrap();
+        assert_eq!(base.render(Path::new("p/a.JPG"), &meta, ""), PathBuf::from("out/2026-03-05.JPG"));
         assert!(Template::parse("out/[NOPE]/").is_err());
     }
 }

@@ -15,14 +15,17 @@ pub const HELP: &str = r#"locus - 批量提取照片 EXIF，生成 GIS 点要素
   -r   是否递归 y|n，默认 y
   -cs  输出坐标系，默认 EPSG:4326
   -e   扩展名，逗号分隔，默认 jpg,jpeg,tif,tiff,heic,heif,png,webp,dng,nef,cr2,arw
-  -x   排除的目录名、文件名或 glob，可重复
+  -x   排除的目录名、文件名或 glob，可重复；-x "" 清空
   -o   覆盖同名图层 y|n，默认 n
   -j   线程数，默认 CPU 核数
   ?    显示帮助
 
+不带参数运行进入交互模式。PowerShell 中逗号列表要加引号，如 -e "jpg,heic"。
+
 模板变量：[YEAR] [MONTH] [DAY] [DATE] [HOUR] [MAKE] [MODEL] [LENS]
           [GEO] [PARENT] [BASENAME] [HASH] [EXT]    字面量方括号写 [[ ]]
-以 / 结尾表示目录（保留原文件名），否则必须以 .[EXT] 结尾。
+以 / 结尾表示目录（保留原文件名）；以 .[EXT] 结尾表示完整文件名；
+其他情况最后一段是文件基础名，自动加原扩展名。
 
 示例：locus -i D:/Photos -d D:/out.gdb -n photos -m D:/Archive/[YEAR]_[MONTH]/[BASENAME]_[HASH].[EXT]
 "#;
@@ -99,9 +102,10 @@ pub fn parse(tokens: &[String]) -> Result<Args, String> {
             "-r" => a.recursive = yes_no(key, v)?,
             "-o" => a.overwrite = yes_no(key, v)?,
             "-cs" => a.crs = v.clone(),
+            "-x" if v.is_empty() => a.excludes.clear(), // -x "" 清空
             "-x" => a.excludes.push(v.clone()),
             "-e" => {
-                // 逗号或空格分隔都接受；PowerShell 中请写成 "jpg,tif"（加引号）
+                // 逗号或空格分隔都接受；PowerShell 中请写成 "jpg,heic"（加引号）
                 a.extensions = v
                     .split([',', ' '])
                     .map(|s| s.trim_start_matches('.').to_ascii_lowercase())

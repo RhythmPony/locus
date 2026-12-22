@@ -25,7 +25,14 @@ locus -i D:/Photos -d D:/out.gdb -n photos -m D:/Archive/[YEAR]/[BASENAME].[EXT]
 locus --undo D:/photos_journal.jsonl
 ```
 
+## 交互模式
+
+不带参数运行（或双击 exe）进入。逐行输入参数，后输入的覆盖先前的，`""` 恢复默认；`--dry-run` 切换开关；回车执行，`?` 帮助，`q` 退出。
+
 ## 行为说明
+
+- `-e` 用逗号分隔（PowerShell 中加引号）；`-x` 可重复追加，`-x ""` 清空。
+- `-m` 以 `/` 结尾为目录（保留原文件名）；以 `.[EXT]` 结尾为完整文件名；其他情况最后一段是基础名，自动加原扩展名。
 
 - `-a copy|move|hardlink`，默认 copy。从不覆盖；内容相同视为重复并跳过（move 时保留源文件），内容不同则整组追加 `_1`、`_2`。
 - 同目录同名的 RAW、XMP、AAE、MOV 与主文件（JPEG > HEIC > 其他图片）作为一组；没有同名图片的 DNG/NEF/CR2/ARW 单独成点。
