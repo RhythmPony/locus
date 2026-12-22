@@ -1,5 +1,6 @@
 mod archive;
 mod args;
+mod help;
 mod interactive;
 mod journal;
 mod meta;
@@ -112,7 +113,7 @@ fn write_report(path: &Path, records: &[Record], scan_notes: &[(&str, String)], 
     let mut csv = String::from("\u{feff}") + &csv_line(&["SRC_PATH", "NEW_PATH", "GEO", "ARCHIVE", "RESULT", "MESSAGE"]);
     for r in records {
         let geo = if r.meta.position.is_some() { "yes" } else { "no" };
-        let message = r.errors.join("；");
+        let message = r.errors.iter().chain(&r.meta.warning).cloned().collect::<Vec<_>>().join("；");
         if r.items.is_empty() {
             csv += &csv_line(&[&r.source_text, "", geo, "", result, &message]);
         }
@@ -271,8 +272,13 @@ fn undo(path: &str) -> Result<bool, Box<dyn Error>> {
 fn main() -> ExitCode {
     let tokens: Vec<String> = std::env::args().skip(1).collect();
     if tokens.first().is_some_and(|t| t == "?") {
-        print!("{}", args::HELP);
-        return ExitCode::SUCCESS;
+        return match help::print(&tokens[1..]) {
+            Ok(()) => ExitCode::SUCCESS,
+            Err(e) => {
+                eprintln!("[ERROR] {e}");
+                ExitCode::from(2)
+            }
+        };
     }
     // 执行中按 Ctrl+C 走回滚；交互模式等待输入时直接退出
     let handler = ctrlc::set_handler(|| {

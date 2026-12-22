@@ -1,26 +1,32 @@
 // 交互模式：无参数启动（或双击 exe）时进入
 // 逐行输入参数（后输入的覆盖先前的），空行执行，? 帮助，q 退出
-use crate::{args, scan, template::Template, INTERRUPTED, RUNNING};
+use crate::{args, help, scan, template::Template, INTERRUPTED, RUNNING};
 use std::{
     collections::BTreeMap,
     io::{self, BufRead, IsTerminal, Write},
     sync::atomic::Ordering,
 };
 
-// (参数, 说明, 默认值)；默认值为 None 表示必需
+// (参数, 名称, 默认值说明)；默认值为 None 表示必需
 const PARAMS: [(&str, &str, Option<&str>); 11] = [
     ("-i", "照片文件夹", None),
-    ("-d", "输出文件夹或 .gdb", None),
-    ("-n", "图层名", None),
-    ("-m", "归档模板", Some("（不归档）")),
+    ("-d", "输出目录", None),
+    ("-n", "图层名称", None),
+    ("-m", "归档模板", Some("不归档")),
     ("-a", "归档动作", Some("copy")),
-    ("-r", "递归", Some("y")),
-    ("-cs", "输出坐标系", Some("EPSG:4326")),
+    ("-r", "递归子文件夹", Some("y")),
+    ("-cs", "输出坐标系", Some("WGS84")),
     ("-e", "扩展名", Some("全部支持的格式")),
-    ("-x", "排除（追加；-x \"\" 清空）", Some("（无）")),
-    ("-o", "覆盖图层", Some("n")),
-    ("-j", "线程数", Some("自动")),
+    ("-x", "排除项", Some("无")),
+    ("-o", "覆盖同名图层", Some("n")),
+    ("-j", "线程数", Some("CPU 核数")),
 ];
+
+// 名称全是中文，每个字占 2 列：按显示宽度补空格，冒号才能上下对齐
+fn row(key: &str, required: bool, label: &str, value: &str) -> String {
+    let pad = " ".repeat(14usize.saturating_sub(label.chars().count() * 2));
+    format!("  {key:<10}{}{label}{pad}：{value}", if required { "*" } else { " " })
+}
 
 #[derive(Default, Clone)]
 struct Settings {
@@ -69,17 +75,35 @@ impl Settings {
     }
 
     fn draw(&self, status: &str) {
-        println!("locus -i <照片文件夹> -d <输出> -n <图层名> [可选参数]    更多帮助请输入 ?\n");
+        println!("{}\n更多帮助请输入?\n", help::usage_line());
+        println!("当前参数（* 为必需，“默认”表示未设置、使用默认值）：");
+        let mut missing = Vec::new();
         for (key, label, default) in PARAMS {
-            let excluded = (key == "-x" && !self.excludes.is_empty()).then(|| self.excludes.join("  "));
-            let shown = excluded.as_deref().or_else(|| self.values.get(key).map(String::as_str)).or(default).unwrap_or("【必需】");
-            println!("  {key:<4} {shown}    # {label}");
+            let set = if key == "-x" {
+                (!self.excludes.is_empty()).then(|| self.excludes.join("  "))
+            } else {
+                self.values.get(key).cloned()
+            };
+            let shown = set.unwrap_or_else(|| match default {
+                Some(d) => format!("{d}（默认）"),
+                None => {
+                    missing.push(key);
+                    "（未设置）".into()
+                }
+            });
+            println!("{}", row(key, default.is_none(), label, &shown));
         }
-        println!("  --dry-run {}", if self.dry_run { "开（只预览）" } else { "关" });
+        println!("{}", row("--dry-run", false, "仅预览", if self.dry_run { "开" } else { "关（默认）" }));
+        println!();
         if !status.is_empty() {
-            println!("\n{status}");
+            println!("{status}");
         }
-        println!("\n回车：执行    --undo <日志>：撤销    q：退出");
+        if missing.is_empty() {
+            println!("参数已齐全：直接按回车开始执行，或继续输入参数修改（后输入的覆盖先前的）。");
+        } else {
+            println!("还需要输入：{}（继续输入参数，后输入的覆盖先前的）", missing.join(" "));
+        }
+        println!("回车：开始执行    ?：帮助    q：退出    --undo <日志>：撤销");
         print!("\n> ");
         let _ = io::stdout().flush();
     }
@@ -223,9 +247,11 @@ pub fn run() {
             tokens.remove(0);
         }
         match tokens.as_slice() {
-            [first, ..] if first == "?" => {
+            [first, names @ ..] if first == "?" => {
                 clear_screen();
-                print!("{}", args::HELP);
+                if let Err(e) = help::print(names) {
+                    eprintln!("[ERROR] {e}");
+                }
                 pause();
             }
             [flag, path] if flag == "--undo" => {

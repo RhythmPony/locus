@@ -1,2 +1,10 @@
 /target/
-/vcpkg_installed
+/build/
+/vcpkg_installed/
+*.pdb
+.vscode/
+.DS_Store
+Thumbs.db
+*.log
+*.tmp
+.env

@@ -1,34 +1,5 @@
-// 命令行参数解析（风格与 rhumb 一致：? 显示帮助）
+// 命令行参数解析
 use std::path::PathBuf;
-
-pub const HELP: &str = r#"locus - 批量提取照片 EXIF，生成 GIS 点要素并归档照片
-
-用法：locus -i <照片目录> -d <输出目录|x.gdb> -n <图层名> [可选参数]
-
-  -i   输入照片文件夹（必需）
-  -d   输出文件夹（Shapefile）或 .gdb（必需）
-  -n   图层名（必需）
-  -m   归档路径模板；不指定则不归档
-  -a   归档动作 copy|move|hardlink，默认 copy（须与 -m 一起使用）
-  --dry-run        只预览：在当前目录生成 <图层名>_plan.csv，不做其他改动
-  --undo <日志>    撤销一次运行（单独使用）
-  -r   是否递归 y|n，默认 y
-  -cs  输出坐标系，默认 EPSG:4326
-  -e   扩展名，逗号分隔，默认 jpg,jpeg,tif,tiff,heic,heif,png,webp,dng,nef,cr2,arw
-  -x   排除的目录名、文件名或 glob，可重复；-x "" 清空
-  -o   覆盖同名图层 y|n，默认 n
-  -j   线程数，默认 CPU 核数
-  ?    显示帮助
-
-不带参数运行进入交互模式。PowerShell 中逗号列表要加引号，如 -e "jpg,heic"。
-
-模板变量：[YEAR] [MONTH] [DAY] [DATE] [HOUR] [MAKE] [MODEL] [LENS]
-          [GEO] [PARENT] [BASENAME] [HASH] [EXT]    字面量方括号写 [[ ]]
-以 / 结尾表示目录（保留原文件名）；以 .[EXT] 结尾表示完整文件名；
-其他情况最后一段是文件基础名，自动加原扩展名。
-
-示例：locus -i D:/Photos -d D:/out.gdb -n photos -m D:/Archive/[YEAR]_[MONTH]/[BASENAME]_[HASH].[EXT]
-"#;
 
 pub const EXTENSIONS: [&str; 12] = ["jpg", "jpeg", "tif", "tiff", "heic", "heif", "png", "webp", "dng", "nef", "cr2", "arw"];
 

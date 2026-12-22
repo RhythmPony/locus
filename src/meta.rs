@@ -18,16 +18,23 @@ pub struct Meta {
     pub iso: Option<i32>,
     pub width: Option<i32>,
     pub height: Option<i32>,
+    pub warning: Option<String>, // EXIF 不完全规范时的提示，写入报告
 }
 
 /// 没有 EXIF 不算错误，返回空的 Meta
 pub fn read(path: &Path) -> Result<Meta, String> {
     let file = File::open(path).map_err(|e| format!("无法打开：{e}"))?;
     // 不少相机和软件写出的 EXIF 不完全规范，保留能解析出来的部分
+    let mut warning = None;
     let result = Reader::new()
         .continue_on_error(true)
         .read_from_container(&mut BufReader::new(file))
-        .or_else(|e| e.distill_partial_result(|_| {}));
+        .or_else(|e| {
+            e.distill_partial_result(|errors| {
+                let list: Vec<String> = errors.iter().map(ToString::to_string).collect();
+                warning = Some(format!("EXIF 只读出一部分：{}", list.join("，")));
+            })
+        });
     let exif = match result {
         Ok(x) => x,
         Err(exif::Error::NotFound(_)) => return Ok(Meta::default()),
@@ -53,6 +60,7 @@ pub fn read(path: &Path) -> Result<Meta, String> {
         iso: uint(&exif, Tag::PhotographicSensitivity),
         width: uint(&exif, Tag::PixelXDimension).or_else(|| uint(&exif, Tag::ImageWidth)),
         height: uint(&exif, Tag::PixelYDimension).or_else(|| uint(&exif, Tag::ImageLength)),
+        warning,
     })
 }
 
@@ -66,20 +74,25 @@ fn uint(exif: &Exif, tag: Tag) -> Option<i32> {
     exif.get_field(tag, In::PRIMARY)?.value.get_uint(0).and_then(|v| i32::try_from(v).ok())
 }
 
-fn number(exif: &Exif, tag: Tag) -> Option<f64> {
+// 标准规定是无符号分数，但有些手机写成有符号分数，两种都要接受
+fn rationals(exif: &Exif, tag: Tag) -> Option<Vec<f64>> {
     match &exif.get_field(tag, In::PRIMARY)?.value {
-        Value::Rational(v) => v.first().map(|r| r.to_f64()),
+        Value::Rational(v) => Some(v.iter().map(|r| r.to_f64()).collect()),
+        Value::SRational(v) => Some(v.iter().map(|r| r.to_f64()).collect()),
         _ => None,
     }
-    .filter(|v| v.is_finite())
+}
+
+fn number(exif: &Exif, tag: Tag) -> Option<f64> {
+    rationals(exif, tag)?.first().copied().filter(|v| v.is_finite())
 }
 
 // 度分秒 → 十进制度
 fn coordinate(exif: &Exif, tag: Tag, ref_tag: Tag, negative: &str, max: f64) -> Option<f64> {
-    let Value::Rational(v) = &exif.get_field(tag, In::PRIMARY)?.value else { return None };
-    let degrees: f64 = v.iter().take(3).zip([1.0, 60.0, 3600.0]).map(|(r, d)| r.to_f64() / d).sum();
-    let sign = if text(exif, ref_tag)?.eq_ignore_ascii_case(negative) { -1.0 } else { 1.0 };
-    Some(sign * degrees).filter(|d| !v.is_empty() && d.is_finite() && d.abs() <= max)
+    let v = rationals(exif, tag)?;
+    let degrees: f64 = v.iter().take(3).zip([1.0, 60.0, 3600.0]).map(|(x, d)| x / d).sum();
+    let degrees = if text(exif, ref_tag)?.eq_ignore_ascii_case(negative) { -degrees.abs() } else { degrees };
+    Some(degrees).filter(|d| !v.is_empty() && d.is_finite() && d.abs() <= max)
 }
 
 // "YYYY:MM:DD HH:MM:SS"
@@ -87,4 +100,37 @@ fn parse_time(s: &str) -> Option<[u32; 6]> {
     let parts: Vec<u32> = s.split([':', ' ', '-', 'T']).map_while(|p| p.parse().ok()).collect();
     let t: [u32; 6] = parts.get(..6)?.try_into().ok()?;
     ((1..=9999).contains(&t[0]) && (1..=12).contains(&t[1]) && (1..=31).contains(&t[2])).then_some(t)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use exif::{experimental::Writer, Field, Rational, SRational};
+
+    fn position(value: fn(u32) -> Value) -> Option<(f64, f64)> {
+        let field = |tag, value| Field { tag, ifd_num: In::PRIMARY, value };
+        let fields = [
+            field(Tag::GPSLatitudeRef, Value::Ascii(vec![b"N".to_vec()])),
+            field(Tag::GPSLatitude, value(28)),
+            field(Tag::GPSLongitudeRef, Value::Ascii(vec![b"E".to_vec()])),
+            field(Tag::GPSLongitude, value(112)),
+        ];
+        let mut writer = Writer::new();
+        fields.iter().for_each(|f| writer.push_field(f));
+        let mut tiff = std::io::Cursor::new(Vec::new());
+        writer.write(&mut tiff, false).unwrap();
+        let path = std::env::temp_dir().join(format!("locus-gps-{}-{:p}.tif", std::process::id(), &tiff));
+        std::fs::write(&path, tiff.into_inner()).unwrap();
+        let meta = read(&path).unwrap();
+        let _ = std::fs::remove_file(path);
+        meta.position
+    }
+
+    #[test]
+    fn reads_signed_and_unsigned_coordinates() {
+        let unsigned = |d| Value::Rational([d, 0, 0].map(|n| Rational { num: n, denom: 1 }).to_vec());
+        let signed = |d| Value::SRational([d as i32, 0, 0].map(|n| SRational { num: n, denom: 1 }).to_vec());
+        assert_eq!(position(unsigned), Some((112.0, 28.0)));
+        assert_eq!(position(signed), Some((112.0, 28.0)));
+    }
 }
