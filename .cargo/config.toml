@@ -1,0 +1,11 @@
+# 依赖库（gdal-sys）的构建脚本在本项目 build.rs 之前运行，
+# 它需要的变量只能在这里提供。变量名带目标平台后缀，只在对应平台生效。
+# relative = true：路径相对于项目根目录（Cargo.toml 所在目录）。
+[env]
+PKG_CONFIG_x86_64_pc_windows_msvc = { value = "vcpkg_installed/x64-windows/tools/pkgconf/pkgconf.exe", relative = true }
+PKG_CONFIG_PATH_x86_64_pc_windows_msvc = { value = "vcpkg_installed/x64-windows/lib/pkgconfig", relative = true }
+PKG_CONFIG_PATH_x86_64_unknown_linux_gnu = { value = "vcpkg_installed/x64-linux-dynamic/lib/pkgconfig", relative = true }
+PKG_CONFIG_PATH_aarch64_apple_darwin = { value = "vcpkg_installed/arm64-osx-dynamic/lib/pkgconfig", relative = true }
+
+RUST_BACKTRACE = "1"
+RUST_TEST_THREADS = "4"

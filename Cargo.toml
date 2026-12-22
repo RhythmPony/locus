@@ -1,0 +1,24 @@
+[package]
+name = "locus"
+version = "0.2.0"
+rust-version = "1.89"
+edition = "2021"
+description = "Batch extract photo EXIF to GIS points and archive photos"
+
+[dependencies]
+blake3 = "1"
+ctrlc = "3"
+gdal = "0.19.0"
+gdal-sys = "0.12.0"
+globset = "0.4"
+kamadak-exif = "0.6"
+rayon = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+walkdir = "2"
+
+[profile.release]
+opt-level = 3
+lto = "fat"
+codegen-units = 1
+strip = true

@@ -1,0 +1,47 @@
+{
+    "version": "2.0.0",
+    "tasks": [
+        {
+            "label": "dev",
+            "type": "process",
+            "command": "cargo",
+            "args": [
+                "build"
+            ],
+            "group": "build",
+            "problemMatcher": [
+                "$codelldb-rustc"
+            ]
+        },
+        {
+            "label": "release",
+            "type": "process",
+            "command": "cargo",
+            "args": [
+                "build",
+                "--release"
+            ],
+            "group": "build",
+            "problemMatcher": [
+                "$codelldb-rustc"
+            ]
+        },
+        {
+            "label": "test",
+            "type": "process",
+            "command": "cargo",
+            "args": [
+                "test",
+                "--no-fail-fast",
+                "-j",
+                "2",
+                "--",
+                "--test-threads=4"
+            ],
+            "group": "test",
+            "problemMatcher": [
+                "$codelldb-rustc"
+            ]
+        }
+    ]
+}
