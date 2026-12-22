@@ -86,6 +86,7 @@ locus --undo D:/Photos_journal.jsonl
 打开 **Developer PowerShell for VS 2022**，进入项目根目录：
 
 ```powershell
+vcpkg x-update-baseline --add-initial-baseline
 vcpkg install --triplet x64-windows
 ```
 
