@@ -92,7 +92,9 @@ fn interactive_settings_override_append_and_reset() {
     s.apply(&a(&["-x", "", "-o", "", "--dry-run"])).unwrap();
     let x = args::parse(&s.tokens()).unwrap();
     assert!(x.excludes.is_empty() && !x.overwrite && !x.dry_run);
-    assert!(s.describe().contains("n（默认）"));
+    let table = s.describe();
+    assert!(table.lines().any(|l| l.contains("-o") && l.ends_with('n')));
+    assert!(table.lines().any(|l| l.contains("-m") && l.ends_with("未设置")));
 }
 
 #[test]

@@ -2,25 +2,29 @@
 use crate::{args, scan, template::Template};
 use std::collections::BTreeMap;
 
+const UNSET: &str = "未设置";
+
 // (参数, 名称, 默认值说明)；默认值为 None 表示必需
 const PARAMS: [(&str, &str, Option<&str>); 11] = [
     ("-i", "照片文件夹", None),
     ("-d", "输出目录", None),
     ("-n", "图层名称", None),
-    ("-m", "归档模板", Some("不归档")),
+    ("-m", "归档模板", Some(UNSET)),
     ("-a", "归档动作", Some("copy")),
     ("-r", "递归子文件夹", Some("y")),
     ("-cs", "输出坐标系", Some("WGS84")),
     ("-e", "扩展名", Some("全部支持的格式")),
-    ("-x", "排除项", Some("无")),
+    ("-x", "排除项", Some(UNSET)),
     ("-o", "覆盖同名图层", Some("n")),
     ("-j", "线程数", Some("CPU 核数")),
 ];
 
-// 名称全是中文，每个字占 2 列：按显示宽度补空格，冒号才能上下对齐
+// 三列：参数（* 为必需）、名称、当前值
+// 名称全是中文，每个字占 2 列：按显示宽度补空格，第三列才能上下对齐
 fn row(key: &str, required: bool, label: &str, value: &str) -> String {
+    let key = format!("{key}{}", if required { "*" } else { "" });
     let pad = " ".repeat(14usize.saturating_sub(label.chars().count() * 2));
-    format!("  {key:<10}{}{label}{pad}：{value}", if required { "*" } else { " " })
+    format!("  {key:<11}{label}{pad}{value}\n")
 }
 
 #[derive(Default, Clone)]
@@ -69,34 +73,20 @@ impl Settings {
         t
     }
 
-    /// 当前参数一览，分为已输入、默认、未输入三组
+    /// 当前参数一览：按固定顺序列出，已输入和默认值直接显示，没有值的显示“未设置”
     pub fn describe(&self) -> String {
-        let (mut entered, mut defaults, mut missing) = (String::new(), String::new(), String::new());
+        let mut s = String::new();
         for (key, label, default) in PARAMS {
             let set = if key == "-x" {
                 (!self.excludes.is_empty()).then(|| self.excludes.join("  "))
             } else {
                 self.values.get(key).cloned()
             };
-            let required = default.is_none();
-            let (group, value) = match (set, default) {
-                (Some(v), _) => (&mut entered, v),
-                (None, Some(d)) => (&mut defaults, format!("{d}（默认）")),
-                (None, None) => (&mut missing, "（未设置）".into()),
-            };
-            *group += &row(key, required, label, &value);
-            group.push('\n');
+            let value = set.unwrap_or_else(|| default.unwrap_or(UNSET).into());
+            // 默认值为 None 表示必需；可选参数没有默认值时记为 UNSET
+            s += &row(key, default.is_none(), label, &value);
         }
-        let group = if self.dry_run { &mut entered } else { &mut defaults };
-        *group += &row("--dry-run", false, "仅预览", if self.dry_run { "开" } else { "关（默认）" });
-        group.push('\n');
-
-        let mut s = String::new();
-        for (title, rows) in [("已输入参数", entered), ("默认参数", defaults), ("未输入参数（* 为必需）", missing)] {
-            if !rows.is_empty() {
-                s += &format!("{title}：\n{rows}");
-            }
-        }
+        s += &row("--dry-run", false, "仅预览", if self.dry_run { "开" } else { "关" });
         s
     }
 

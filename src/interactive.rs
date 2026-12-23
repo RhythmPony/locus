@@ -10,23 +10,21 @@ use std::{
     sync::atomic::Ordering,
 };
 
+// 从上到下：参数表、上次结果、缺少的必需参数与错误信息、操作提示
 fn draw(settings: &Settings, last: &str, status: &str) {
-    println!("{}\n更多帮助请输入?\n", help::usage_line());
     println!("{}", settings.describe());
     if !last.is_empty() {
         println!("{last}");
     }
+    let missing = settings.missing_required();
+    if !missing.is_empty() {
+        println!("缺少必需参数：{}", missing.join(" "));
+    }
     if !status.is_empty() {
         println!("{status}");
     }
-    let missing = settings.missing_required();
-    if missing.is_empty() {
-        println!("参数已齐全：按回车开始执行，或继续输入参数修改（后输入的覆盖先前的）。");
-    } else {
-        println!("还需要输入：{}（继续输入参数，后输入的覆盖先前的）", missing.join(" "));
-    }
-    println!("回车：开始执行    ?：帮助    q：退出    --undo <日志>：撤销");
-    print!("\n> ");
+    println!("\n回车：执行    ?：帮助    q：退出    --undo <日志>：撤销");
+    print!("> ");
     let _ = io::stdout().flush();
 }
 
@@ -106,7 +104,9 @@ pub fn run(initial: Vec<String>) {
                             let title = format!("图层 {}{}", a.name, if a.dry_run { "，仅预览" } else { "" });
                             last = execute(&title, || pipeline::run(a));
                         }
-                        Err(e) => status = format!("[ERROR] {e}"),
+                        // 缺少必需参数时界面上已有提示，不重复报错
+                        Err(e) if settings.missing_required().is_empty() => status = format!("[ERROR] {e}"),
+                        Err(_) => {}
                     }
                     continue;
                 }
