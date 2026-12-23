@@ -1,5 +1,5 @@
 // 写出 Shapefile / File GDB 点图层
-use crate::Record;
+use crate::pipeline::Record;
 use gdal::{
     spatial_ref::{AxisMappingStrategy, CoordTransform, SpatialRef},
     vector::{Feature, FieldDefn, Geometry, LayerAccess, LayerOptions, OGRFieldType, OGRwkbGeometryType},
@@ -22,49 +22,56 @@ pub struct LayerChange {
     pub name: String,
     pub existed: bool,   // 输出目录 / gdb 运行前是否已存在
     pub replaced: bool,  // 是否覆盖了同名图层
+    #[serde(default)]
+    pub files: Vec<String>, // GDB 写入前的文件清单
+    #[serde(default)]
+    pub time: u64, // 写入时间（纳秒），用于判断先后
 }
+
+// GDAL 事务的备份目录：进程中途被杀时会留下
+const TX_BACKUP: &str = ".ogrtransaction_backup";
 
 impl LayerChange {
     pub fn inspect(dir: &Path, name: &str) -> Res<Self> {
         let existed = dir.exists();
         let replaced = existed && fingerprint(dir, name).is_ok();
-        Ok(Self { dir: dir.into(), name: name.into(), existed, replaced })
+        let mut files = Vec::new();
+        if existed && is_gdb(dir) {
+            if dir.join(TX_BACKUP).exists() {
+                return Err(format!("{} 中有上次未清理的事务备份，请先处理：{TX_BACKUP}", dir.display()).into());
+            }
+            for entry in fs::read_dir(dir)? {
+                files.push(entry?.file_name().to_string_lossy().into_owned());
+            }
+        }
+        let time = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH)?.as_nanos() as u64;
+        Ok(Self { dir: dir.into(), name: name.into(), existed, replaced, files, time })
     }
 
     fn backup_path(&self) -> PathBuf {
-        let mut s = self.dir.clone().into_os_string();
-        if is_gdb(&self.dir) {
-            s.push(".locus-bak");
-            s.into()
-        } else {
-            self.dir.join(format!(".locus-bak-{}", self.name))
-        }
+        self.dir.join(format!(".locus-bak-{}", self.name))
     }
 
-    /// 写图层前备份会被改动的内容
+    /// 覆盖 Shapefile 前备份同名文件；GDB 由事务保护，无需备份
     pub fn backup(&self) -> Res<()> {
-        let to = self.backup_path();
-        if to.exists() {
-            return Err(format!("备份路径已存在，请先处理：{}", to.display()).into());
+        if is_gdb(&self.dir) || !self.replaced {
+            return Ok(());
         }
-        if is_gdb(&self.dir) {
-            if self.existed {
-                copy_dir(&self.dir, &to)?;
-            }
-        } else if self.replaced {
-            fs::create_dir(&to)?;
-            for ext in SHP_EXTS {
-                let file = format!("{}.{ext}", self.name);
-                if self.dir.join(&file).exists() {
-                    fs::copy(self.dir.join(&file), to.join(&file))?;
-                }
+        let to = self.backup_path();
+        fs::create_dir(&to)?;
+        for ext in SHP_EXTS {
+            let file = format!("{}.{ext}", self.name);
+            if self.dir.join(&file).exists() {
+                fs::copy(self.dir.join(&file), to.join(&file))?;
             }
         }
         Ok(())
     }
 
     pub fn discard_backup(&self) {
-        let _ = fs::remove_dir_all(self.backup_path());
+        if !is_gdb(&self.dir) {
+            let _ = fs::remove_dir_all(self.backup_path());
+        }
     }
 
     fn remove_shp(&self) -> Res<()> {
@@ -79,23 +86,14 @@ impl LayerChange {
 
     /// 运行失败或中断：恢复到写入前。可重复执行
     pub fn rollback(&self, backup_done: bool) -> Res<()> {
+        if is_gdb(&self.dir) {
+            return self.rollback_gdb();
+        }
         let backup = self.backup_path();
-        let had_backup = if is_gdb(&self.dir) { self.existed } else { self.replaced };
-        if had_backup && !backup_done {
+        if self.replaced && !backup_done {
             // 备份未完成说明图层还没被改动
             if backup.exists() {
                 fs::remove_dir_all(backup)?;
-            }
-        } else if is_gdb(&self.dir) {
-            if !self.existed {
-                if self.dir.exists() {
-                    fs::remove_dir_all(&self.dir)?;
-                }
-            } else if backup.exists() {
-                if self.dir.exists() {
-                    fs::remove_dir_all(&self.dir)?;
-                }
-                fs::rename(backup, &self.dir)?;
             }
         } else if !self.replaced {
             self.remove_shp()?;
@@ -110,6 +108,58 @@ impl LayerChange {
         Ok(())
     }
 
+    fn rollback_gdb(&self) -> Res<()> {
+        if !self.existed {
+            if self.dir.exists() {
+                fs::remove_dir_all(&self.dir)?;
+            }
+            return Ok(());
+        }
+        let backup = self.dir.join(TX_BACKUP);
+        if backup.is_dir() {
+            // 事务中途被杀。先留一份现场，再按事务备份还原
+            let mut keep = self.dir.clone().into_os_string();
+            keep.push(format!(".locus-crash-{}", self.time));
+            let keep = PathBuf::from(keep);
+            if !keep.exists() {
+                copy_dir(&self.dir, &keep)?;
+            }
+            for entry in fs::read_dir(&backup)? {
+                let entry = entry?;
+                if self.files.iter().any(|f| entry.file_name() == f.as_str()) {
+                    fs::copy(entry.path(), self.dir.join(entry.file_name()))?;
+                }
+            }
+            for entry in fs::read_dir(&self.dir)? {
+                let entry = entry?;
+                if entry.file_type()?.is_file() && !self.files.iter().any(|f| entry.file_name() == f.as_str()) {
+                    fs::remove_file(entry.path())?;
+                }
+            }
+            fs::remove_dir_all(backup)?;
+            eprintln!("提示：已按事务备份还原 {}；确认无误后可删除 {}", self.dir.display(), keep.display());
+        } else if !self.replaced {
+            // 事务已提交但运行没有完成：删掉本次新增的图层（没写进去就什么都不做）
+            if fingerprint(&self.dir, &self.name).is_ok() {
+                self.delete_gdb_layer()?;
+            }
+        } else {
+            eprintln!("提示：请检查图层 {}；如果新图层已经写入，被覆盖的旧图层无法恢复", self.name);
+        }
+        Ok(())
+    }
+
+    fn delete_gdb_layer(&self) -> Res<usize> {
+        let mut ds = open_update(&self.dir)?;
+        let index = ds.layers().position(|l| l.name() == self.name);
+        if let Some(i) = index {
+            ds.delete_layer(i)?;
+        }
+        let left = ds.layer_count();
+        ds.close()?;
+        Ok(left)
+    }
+
     /// 成功运行之后的手动撤销：只删除本次写入且未被改动的图层
     pub fn undo(&self, expected: Option<&str>) -> Res<()> {
         self.discard_backup();
@@ -122,14 +172,7 @@ impl LayerChange {
             eprintln!("提示：当时覆盖的旧图层 {} 无法恢复", self.name);
         }
         if is_gdb(&self.dir) {
-            let mut ds = open_update(&self.dir)?;
-            let index = ds.layers().position(|l| l.name() == self.name);
-            if let Some(i) = index {
-                ds.delete_layer(i)?;
-            }
-            let empty = ds.layer_count() == 0;
-            ds.close()?;
-            if empty && !self.existed {
+            if self.delete_gdb_layer()? == 0 && !self.existed {
                 fs::remove_dir_all(&self.dir)?;
             }
         } else {
@@ -202,8 +245,8 @@ pub fn spatial_ref(definition: &str) -> Res<SpatialRef> {
     Ok(srs)
 }
 
-/// 不覆盖时，图层或报告重名则追加序号
-pub fn resolve_name(dir: &Path, name: &str, overwrite: bool, report: impl Fn(&str) -> bool) -> Res<String> {
+/// 不覆盖时，图层重名则追加序号
+pub fn resolve_name(dir: &Path, name: &str, overwrite: bool) -> Res<String> {
     if overwrite {
         return Ok(name.into());
     }
@@ -215,7 +258,7 @@ pub fn resolve_name(dir: &Path, name: &str, overwrite: bool, report: impl Fn(&st
                 Some(ds) => ds.layers().any(|l| l.name().eq_ignore_ascii_case(c)),
                 None => !is_gdb(dir) && SHP_EXTS.iter().any(|e| dir.join(format!("{c}.{e}")).exists()),
             };
-            !layer && !report(c)
+            !layer
         })
         .ok_or_else(|| "找不到可用的图层名".into())
 }
@@ -274,7 +317,13 @@ fn row<'a>(r: &'a Record, src: usize, new: usize, shp: bool) -> Vec<(String, Cel
 }
 
 /// 写出有坐标的记录；返回因超长而分段的记录数
-pub fn write(dir: &Path, name: &str, records: &[&Record], target: &SpatialRef) -> Res<usize> {
+pub fn write(
+    dir: &Path,
+    name: &str,
+    records: &[&Record],
+    target: &SpatialRef,
+    before_commit: impl Fn() -> Res<()>,
+) -> Res<usize> {
     let shp = !is_gdb(dir);
     let count = |s: &str| if shp { chunks(s).len() } else { 1 };
     let src_n = records.iter().map(|r| count(&r.source_text)).max().unwrap_or(1);
@@ -294,6 +343,7 @@ pub fn write(dir: &Path, name: &str, records: &[&Record], target: &SpatialRef) -
         points.push((xs[0], ys[0]));
     }
 
+    let existing_gdb = !shp && dir.exists();
     let mut ds = if shp {
         fs::create_dir_all(dir)?;
         for ext in SHP_EXTS {
@@ -303,7 +353,7 @@ pub fn write(dir: &Path, name: &str, records: &[&Record], target: &SpatialRef) -
             }
         }
         DriverManager::get_driver_by_name("ESRI Shapefile")?.create_vector_only(dir.join(format!("{name}.shp")))?
-    } else if dir.exists() {
+    } else if existing_gdb {
         open_update(dir)?
     } else {
         if let Some(parent) = dir.parent().filter(|p| !p.as_os_str().is_empty()) {
@@ -311,13 +361,33 @@ pub fn write(dir: &Path, name: &str, records: &[&Record], target: &SpatialRef) -
         }
         DriverManager::get_driver_by_name("OpenFileGDB")?.create_vector_only(dir)?
     };
-    if !shp {
-        // resolve_name 已保证不覆盖时不会重名
-        let existing = ds.layers().position(|l| l.name().eq_ignore_ascii_case(name));
+    // 已有的 GDB 在事务中修改：出错时事务随丢弃而回滚
+    if existing_gdb {
+        let mut tx = ds.start_transaction()?;
+        let existing = tx.layers().position(|l| l.name().eq_ignore_ascii_case(name));
         if let Some(i) = existing {
-            ds.delete_layer(i)?;
+            tx.delete_layer(i)?;
         }
+        fill(&mut tx, name, records, &points, target, (src_n, new_n), shp)?;
+        before_commit()?;
+        tx.commit()?;
+    } else {
+        fill(&mut ds, name, records, &points, target, (src_n, new_n), shp)?;
+        before_commit()?;
     }
+    ds.close()?;
+    Ok(split)
+}
+
+fn fill(
+    ds: &mut Dataset,
+    name: &str,
+    records: &[&Record],
+    points: &[(f64, f64)],
+    target: &SpatialRef,
+    (src_n, new_n): (usize, usize),
+    shp: bool,
+) -> Res<()> {
     let utf8: &[&str] = &["ENCODING=UTF-8"];
     let layer = ds.create_layer(LayerOptions {
         name,
@@ -325,7 +395,7 @@ pub fn write(dir: &Path, name: &str, records: &[&Record], target: &SpatialRef) -
         ty: OGRwkbGeometryType::wkbPoint,
         options: shp.then_some(utf8),
     })?;
-    let Some(first) = records.first() else { return Ok(0) };
+    let Some(first) = records.first() else { return Ok(()) };
     for (field, cell) in row(first, src_n, new_n, shp) {
         let kind = match cell {
             Cell::Text(_) => OGRFieldType::OFTString,
@@ -338,7 +408,7 @@ pub fn write(dir: &Path, name: &str, records: &[&Record], target: &SpatialRef) -
         }
         defn.add_to_layer(&layer)?;
     }
-    for (r, (x, y)) in records.iter().zip(points) {
+    for (r, &(x, y)) in records.iter().zip(points) {
         let mut feature = Feature::new(layer.defn())?;
         for (i, (_, cell)) in row(r, src_n, new_n, shp).into_iter().enumerate() {
             match cell {
@@ -353,8 +423,7 @@ pub fn write(dir: &Path, name: &str, records: &[&Record], target: &SpatialRef) -
         feature.set_geometry(point)?;
         feature.create(&layer)?;
     }
-    ds.close()?;
-    Ok(split)
+    Ok(())
 }
 
 #[cfg(test)]

@@ -8,12 +8,15 @@ use std::{
 };
 use walkdir::WalkDir;
 
-const RAW: [&str; 8] = ["dng", "nef", "cr2", "arw", "cr3", "raf", "orf", "rw2"];
+const RAW: [&str; 4] = ["dng", "nef", "cr2", "arw"]; // 受支持的 RAW
+// 不受支持的 RAW：原位保留，只在报告中注明
+const OTHER_RAW: [&str; 4] = ["cr3", "raf", "orf", "rw2"];
 const SIDECARS: [&str; 3] = ["xmp", "aae", "mov"];
 
 pub struct Group {
     pub main: PathBuf,
     pub companions: Vec<PathBuf>,
+    pub left: Vec<PathBuf>, // 同名但原位保留的文件
 }
 
 #[derive(Default)]
@@ -105,15 +108,24 @@ fn group(files: Vec<PathBuf>, wanted: &[String], result: &mut Scan) {
             mains.len() - 1
         });
     }
-    let mut groups: Vec<Group> = mains.into_iter().map(|main| Group { main, companions: Vec::new() }).collect();
+    let mut groups: Vec<Group> = mains.into_iter().map(|main| Group { main, companions: Vec::new(), left: Vec::new() }).collect();
     for p in files {
         let ext = extension(&p);
-        let companion = RAW.contains(&ext.as_str()) || SIDECARS.contains(&ext.as_str());
+        // RAW 须被 -e 选中才跟随；XMP、AAE、MOV 跟随受支持的主照片
+        let companion = SIDECARS.contains(&ext.as_str()) || (RAW.contains(&ext.as_str()) && is_wanted(&p));
+        let unsupported_raw = OTHER_RAW.contains(&ext.as_str()) || (RAW.contains(&ext.as_str()) && !is_wanted(&p));
         match owner.get(&key(&p)) {
             Some(&i) if groups[i].main == p => {}
             Some(&i) if companion => groups[i].companions.push(p),
             _ if is_wanted(&p) && rank(&ext) < 3 => {}
-            _ => *result.skipped.entry(ext).or_default() += 1,
+            found => {
+                if let Some(&i) = found {
+                    if unsupported_raw || ext == "mp4" {
+                        groups[i].left.push(p.clone());
+                    }
+                }
+                *result.skipped.entry(ext).or_default() += 1;
+            }
         }
     }
     groups.sort_by(|a, b| a.main.cmp(&b.main));

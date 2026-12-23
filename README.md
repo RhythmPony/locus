@@ -16,14 +16,14 @@ locus --undo <journal_file>
 | `-n` | 输出图层名，必需 |
 | `-m` | 归档路径模板；不指定则不归档 |
 | `-a` | 归档动作：`copy`（默认）、`move`、`hardlink`；须与 `-m` 一起使用 |
-| `--dry-run` | 只预览，在当前目录生成 `<图层名>_plan.csv` |
+| `--dry-run` | 只预览，在当前目录生成 `<图层名>_<时间戳>_plan.csv` |
 | `--undo` | 撤销一次运行，单独使用 |
 | `-r` | 是否递归子文件夹，默认 `y` |
 | `-cs` | 输出坐标系，默认 WGS84；可写 `WGS84`、`CGCS2000`、EPSG 代码、WKT 或 `.prj` 路径 |
 | `-e` | 扩展名，逗号分隔；默认全部支持的格式 |
 | `-x` | 排除的目录名、文件名或 glob；可重复，`-x ""` 清空 |
 | `-o` | 同名图层已存在时是否覆盖：`y` 覆盖，`n` 默认不覆盖（在名称后加 `_1`、`_2`……） |
-| `-j` | 读取照片的线程数，默认 CPU 核数 |
+| `-j` | 读取、哈希、归档的线程数，默认 CPU 核数 |
 
 - `?` 是唯一的帮助参数：`locus ?` 查看完整帮助，`locus ? -m -a` 只查看指定参数的详细说明。
 - 不带任何参数运行进入交互模式。输入 `?` 查看帮助，输入 `q` 退出。
@@ -38,7 +38,7 @@ locus -i D:/Photos -d D:/data.gdb -n Photos -cs CGCS2000
 locus -i D:/Photos -d D:/data.gdb -n Photos -x backup -x "**/*_thumb.jpg"
 locus -i D:/Photos -d D:/data.gdb -n Photos -m D:/Archive/[YEAR]/[MONTH]/
 locus -i D:/Photos -d D:/data.gdb -n Photos -m D:/Archive/[DATE]_[HASH] -a move --dry-run
-locus --undo D:/Photos_journal.jsonl
+locus --undo D:/Photos_20261223_101500_journal.jsonl
 ```
 
 ## 归档模板
@@ -63,10 +63,12 @@ locus --undo D:/Photos_journal.jsonl
 ## 行为说明
 
 - 归档从不覆盖已有文件：内容相同视为重复并跳过（`move` 时保留源文件），内容不同则整组追加 `_1`、`_2`。
-- 同目录同名的 RAW、XMP、AAE、MOV 随主照片一起归档；没有同名图片的 DNG、NEF、CR2、ARW 单独成点。
+- 只归档支持的格式。同目录同名的 DNG、NEF、CR2、ARW（须被 `-e` 选中）以及 XMP、AAE、MOV 随主照片一起归档；单独存在的附属文件和其他格式原位保留。
+- 没有同名图片的 DNG、NEF、CR2、ARW 单独成点。
+- 批次内内容相同的照片只归档一份、只生成一个点，其余在报告中标为 `duplicate`，源文件保持不动。
 - 归档或写图层任一步失败、或按 Ctrl+C，本次改动全部回滚。进程被强行结束后，下次向同一输出位置运行时先回滚。
 - `--undo` 保留运行后被修改过的文件和图层；被 `-o y` 覆盖的旧图层无法恢复。
-- 写入已有 GDB 前会整库备份到 `<名称>.gdb.locus-bak`，请预留磁盘空间。
+- 写入已有 GDB 使用 GDAL 事务；写入期间不要在其他软件中编辑该库。进程被杀后下次运行按事务备份还原，并保留一份现场 `<名称>.gdb.locus-crash-*`。
 - 扫描时自动排除输出目录和归档根目录。
 
 ## 输出
@@ -74,7 +76,7 @@ locus --undo D:/Photos_journal.jsonl
 - 点要素默认 WGS 84，只包含带坐标的照片。
 - 属性字段：`SRC_PATH`、`NEW_PATH`（归档时）、`FILE_NAME`、`TAKEN_AT`、`TZ_OFFSET`、`MAKE`、`MODEL`、`LENS`、`LNG`、`LAT`、`ALT`、`DIRECTION`、`FOCAL_MM`、`F_NUMBER`、`EXPOSURE`、`ISO`、`WIDTH`、`HEIGHT`。`LNG`、`LAT` 为原始 WGS 84 坐标。
 - Shapefile 中超过 254 字节的路径续写到 `SRC_PATH2`、`NEW_PATH2` 等字段。
-- 报告 `<图层名>_report.csv` 和日志 `<图层名>_journal.jsonl` 在输出文件夹中；GDB 输出时在 `.gdb` 的上一级目录。
+- 报告 `<图层名>_<时间戳>_report.csv` 和日志 `<图层名>_<时间戳>_journal.jsonl` 在输出文件夹中；GDB 输出时在 `.gdb` 的上一级目录。
 - 退出码：`0` 成功；`1` 有个别文件出错或未能撤销；`2` 整体失败。
 
 ## 构建
@@ -86,7 +88,6 @@ locus --undo D:/Photos_journal.jsonl
 打开 **Developer PowerShell for VS 2022**，进入项目根目录：
 
 ```powershell
-vcpkg x-update-baseline --add-initial-baseline
 vcpkg install --triplet x64-windows
 ```
 

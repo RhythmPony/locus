@@ -14,7 +14,7 @@ const OPTIONS: [OptSpec; 13] = [
         value_name: "input_directory",
         required: true,
         summary: "输入照片文件夹",
-        detail: "  输入照片所在的文件夹。同目录、同文件名的 RAW 和附属文件（XMP、AAE、MOV）与照片归为一组。",
+        detail: "  输入照片所在的文件夹。同名的受支持 RAW 和 XMP、AAE、MOV 随照片一起归档。\n  内容相同的照片只处理一份。",
     },
     OptSpec {
         short: "-d",
@@ -48,15 +48,15 @@ const OPTIONS: [OptSpec; 13] = [
         short: "--dry-run",
         value_name: "",
         required: false,
-        summary: "只预览，生成 <图层名>_plan.csv",
-        detail: "  不复制、不移动、不写图层，只在当前目录生成计划文件 <图层名>_plan.csv。",
+        summary: "只预览，生成计划文件",
+        detail: "  不复制、不移动、不写图层，只在当前目录生成计划文件 <图层名>_<时间戳>_plan.csv。",
     },
     OptSpec {
         short: "--undo",
         value_name: "journal_file",
         required: false,
         summary: "撤销一次运行（单独使用）",
-        detail: "  日志为报告旁边的 <图层名>_journal.jsonl。\n  运行后被修改过的文件和图层保留不动；被 -o y 覆盖掉的旧图层无法恢复。",
+        detail: "  日志为报告旁边的 <图层名>_<时间戳>_journal.jsonl。\n  运行后被修改过的文件和图层保留不动；被 -o y 覆盖掉的旧图层无法恢复。",
     },
     OptSpec {
         short: "-r",
@@ -97,8 +97,8 @@ const OPTIONS: [OptSpec; 13] = [
         short: "-j",
         value_name: "threads",
         required: false,
-        summary: "读取照片的线程数，默认 CPU 核数",
-        detail: "  正整数。只影响读取 EXIF，归档按顺序执行。",
+        summary: "线程数，默认 CPU 核数",
+        detail: "  正整数。用于读取 EXIF、计算哈希和归档。",
     },
 ];
 

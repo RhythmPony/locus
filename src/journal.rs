@@ -10,6 +10,7 @@ use std::{
     fs::{self, File, OpenOptions},
     io::{self, Read, Write},
     path::{Path, PathBuf},
+    sync::Mutex,
 };
 
 #[derive(Serialize, Deserialize)]
@@ -56,35 +57,36 @@ impl Journal {
         Ok(())
     }
 
-    /// 执行一个归档项；任何错误都交给调用方回滚整批
-    pub fn execute(&mut self, item: &Item, action: Action) -> io::Result<()> {
-        let (from, to) = (&item.from, &item.to);
-        self.create_dirs(to.parent().unwrap_or(Path::new(".")))?;
-        self.log(&Entry::Plan { from: from.clone(), to: to.clone(), hash: item.hash.clone(), action })?;
-        // move 优先用硬链接（同一磁盘卷内瞬间完成，且不会覆盖），不支持时复制
-        let linked = match action {
-            Action::Copy => false,
-            Action::Move => fs::hard_link(from, to).is_ok(),
-            Action::Hardlink => {
-                fs::hard_link(from, to)?;
-                true
-            }
-        };
-        if linked {
-            self.log(&Entry::Created { to: to.clone() })?;
-        } else {
-            copy_new(from, to, || self.log(&Entry::Created { to: to.clone() }))?;
+}
+
+/// 执行一个归档项，可多线程调用（目录须事先建好）；任何错误都交给调用方回滚整批
+pub fn execute(journal: &Mutex<Journal>, item: &Item, action: Action) -> io::Result<()> {
+    let (from, to) = (&item.from, &item.to);
+    let log = |e: &Entry| journal.lock().map_err(|_| io::Error::other("日志锁已损坏"))?.log(e);
+    log(&Entry::Plan { from: from.clone(), to: to.clone(), hash: item.hash.clone(), action })?;
+    // move 优先用硬链接（同一磁盘卷内瞬间完成，且不会覆盖），不支持时复制
+    let linked = match action {
+        Action::Copy => false,
+        Action::Move => fs::hard_link(from, to).is_ok(),
+        Action::Hardlink => {
+            fs::hard_link(from, to)?;
+            true
         }
-        if hash(to)? != item.hash {
-            return Err(io::Error::other("校验失败：归档文件内容与源文件不一致"));
-        }
-        self.log(&Entry::Done { to: to.clone() })?;
-        if action == Action::Move {
-            self.log(&Entry::RemoveSource { to: to.clone() })?;
-            fs::remove_file(from)?;
-        }
-        Ok(())
+    };
+    if linked {
+        log(&Entry::Created { to: to.clone() })?;
+    } else {
+        copy_new(from, to, || log(&Entry::Created { to: to.clone() }))?;
     }
+    if hash(to)? != item.hash {
+        return Err(io::Error::other("校验失败：归档文件内容与源文件不一致"));
+    }
+    log(&Entry::Done { to: to.clone() })?;
+    if action == Action::Move {
+        log(&Entry::RemoveSource { to: to.clone() })?;
+        fs::remove_file(from)?;
+    }
+    Ok(())
 }
 
 // 只创建新文件，从不覆盖
@@ -131,6 +133,9 @@ pub fn revert(path: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
     for entry in entries.iter().rev() {
         let result: Result<(), Box<dyn std::error::Error>> = (|| {
             match entry {
+                Entry::Layer(change) if committed && superseded(path, change) => {
+                    eprintln!("提示：图层 {} 已被后来的运行覆盖，保留不动", change.name);
+                }
                 Entry::Layer(change) if committed => change.undo(fingerprint)?,
                 Entry::Layer(change) => change.rollback(backup_done)?,
                 Entry::Plan { from, to, hash: expected, .. } => {
@@ -180,6 +185,20 @@ pub fn revert(path: &Path) -> Result<Vec<String>, Box<dyn std::error::Error>> {
         writeln!(file, "\n{}", serde_json::to_string(&Entry::Undone)?)?;
     }
     Ok(problems)
+}
+
+// 同一目录中是否有更晚的、未撤销的运行写过同一个图层
+fn superseded(current: &Path, change: &output::LayerChange) -> bool {
+    let Some(dir) = current.parent().map(|d| if d.as_os_str().is_empty() { Path::new(".") } else { d }) else { return false };
+    let Ok(files) = fs::read_dir(dir) else { return false };
+    files.flatten().map(|f| f.path()).filter(|p| p.extension().is_some_and(|e| e == "jsonl")).any(|p| {
+        read(&p).is_ok_and(|entries| {
+            matches!(entries.last(), Some(Entry::Commit))
+                && entries.iter().any(|e| {
+                    matches!(e, Entry::Layer(other) if other.time > change.time && other.dir == change.dir && other.name == change.name)
+                })
+        })
+    })
 }
 
 /// 目录中未完成（上次中断）且没有被其他进程占用的日志
