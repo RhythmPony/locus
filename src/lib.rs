@@ -5,6 +5,7 @@ pub mod journal;
 pub mod meta;
 pub mod output;
 pub mod pipeline;
+pub mod progress;
 pub mod scan;
 pub mod settings;
 pub mod template;

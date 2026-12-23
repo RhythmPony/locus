@@ -65,7 +65,7 @@ pub fn photo(path: &Path, lat: Option<u32>, seed: u32) {
 }
 
 pub fn run(dir: &Dir, args: &[&str]) -> Output {
-    Command::new(env!("CARGO_BIN_EXE_locus")).args(args).current_dir(&dir.0).output().unwrap()
+    Command::new(env!("CARGO_BIN_EXE_locus")).args(args).env("LOCUS_PROGRESS", "off").current_dir(&dir.0).output().unwrap()
 }
 
 /// 运行并要求指定的退出码
