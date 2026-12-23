@@ -69,21 +69,34 @@ impl Settings {
         t
     }
 
-    /// 当前参数一览
+    /// 当前参数一览，分为已输入、默认、未输入三组
     pub fn describe(&self) -> String {
-        let mut s = String::from("当前参数（* 为必需，“默认”表示未设置、使用默认值）：\n");
+        let (mut entered, mut defaults, mut missing) = (String::new(), String::new(), String::new());
         for (key, label, default) in PARAMS {
             let set = if key == "-x" {
                 (!self.excludes.is_empty()).then(|| self.excludes.join("  "))
             } else {
                 self.values.get(key).cloned()
             };
-            let shown = set.unwrap_or_else(|| default.map_or("（未设置）".into(), |d| format!("{d}（默认）")));
-            s += &row(key, default.is_none(), label, &shown);
-            s.push('\n');
+            let required = default.is_none();
+            let (group, value) = match (set, default) {
+                (Some(v), _) => (&mut entered, v),
+                (None, Some(d)) => (&mut defaults, format!("{d}（默认）")),
+                (None, None) => (&mut missing, "（未设置）".into()),
+            };
+            *group += &row(key, required, label, &value);
+            group.push('\n');
         }
-        s += &row("--dry-run", false, "仅预览", if self.dry_run { "开" } else { "关（默认）" });
-        s.push('\n');
+        let group = if self.dry_run { &mut entered } else { &mut defaults };
+        *group += &row("--dry-run", false, "仅预览", if self.dry_run { "开" } else { "关（默认）" });
+        group.push('\n');
+
+        let mut s = String::new();
+        for (title, rows) in [("已输入参数", entered), ("默认参数", defaults), ("未输入参数（* 为必需）", missing)] {
+            if !rows.is_empty() {
+                s += &format!("{title}：\n{rows}");
+            }
+        }
         s
     }
 
