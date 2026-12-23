@@ -1,4 +1,4 @@
-// 归档进度条：在同一行原地刷新，如 归档 ■■■■□□□□ [5/10]
+// 归档进度条：在同一行原地刷新，如 |▮▮▮▮ ->----------|[5/10]
 // 输出被重定向时（批处理写日志）仍显示在控制台上，日志里不会出现进度字符
 use std::{
     fs::{File, OpenOptions},
@@ -6,8 +6,10 @@ use std::{
     time::{Duration, Instant},
 };
 
-// 方块在中文控制台占 2 列，20 格加计数不会超过 80 列；一旦换行，\r 就无法原地刷新
-const CELLS: usize = 20;
+// 部分中文控制台里方块占 2 列，30 格加计数仍不超过 80 列；一旦换行，\r 就无法原地刷新
+const CELLS: usize = 30;
+// 已完成部分的字符；所用字体显示不出来时改这里，例如 '┃' 或 '|'
+const FILLED: char = '▮';
 
 enum Target {
     Stderr,
@@ -34,7 +36,9 @@ fn target() -> Option<Target> {
 
 pub fn bar(done: usize, total: usize) -> String {
     let filled = done * CELLS / total.max(1);
-    format!("归档 {}{} [{done}/{total}]", "■".repeat(filled), "□".repeat(CELLS - filled))
+    // 未完成部分为 " ->----"，按剩余格数截断，总长度保持不变
+    let rest: String = " ->".chars().chain(std::iter::repeat('-')).take(CELLS - filled).collect();
+    format!("|{}{rest}|[{done}/{total}]", FILLED.to_string().repeat(filled))
 }
 
 // 直接打开的控制台要用 WriteConsoleW，否则中文和方块会按代码页显示成乱码
@@ -109,10 +113,24 @@ impl Drop for Progress {
 
 #[cfg(test)]
 mod tests {
+    use super::{bar, CELLS, FILLED};
+
+    fn filled(n: usize) -> String {
+        FILLED.to_string().repeat(n)
+    }
+
     #[test]
     fn bar_fills_in_proportion() {
-        assert_eq!(super::bar(0, 4), format!("归档 {} [0/4]", "□".repeat(20)));
-        assert_eq!(super::bar(1, 4), format!("归档 {}{} [1/4]", "■".repeat(5), "□".repeat(15)));
-        assert_eq!(super::bar(4, 4), format!("归档 {} [4/4]", "■".repeat(20)));
+        assert_eq!(bar(0, 3), format!("| ->{}|[0/3]", "-".repeat(CELLS - 3)));
+        assert_eq!(bar(1, 3), format!("|{} ->{}|[1/3]", filled(10), "-".repeat(CELLS - 13)));
+        assert_eq!(bar(3, 3), format!("|{}|[3/3]", filled(CELLS)));
+    }
+
+    #[test]
+    fn bar_keeps_its_width_near_the_end() {
+        for done in 0..=100 {
+            let inner = bar(done, 100).split('|').nth(1).map(|s| s.chars().count());
+            assert_eq!(inner, Some(CELLS));
+        }
     }
 }
