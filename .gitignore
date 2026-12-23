@@ -2,7 +2,6 @@
 /build/
 /vcpkg_installed/
 *.pdb
-.vscode/
 .DS_Store
 Thumbs.db
 *.log
