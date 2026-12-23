@@ -12,6 +12,7 @@ use std::{
 
 // 从上到下：参数表、上次结果、缺少的必需参数与错误信息、操作提示
 fn draw(settings: &Settings, last: &str, status: &str) {
+    println!("{}\n", help::usage_line());
     println!("{}", settings.describe());
     if !last.is_empty() {
         println!("{last}");
