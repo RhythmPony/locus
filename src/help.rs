@@ -35,7 +35,7 @@ const OPTIONS: [OptSpec; 13] = [
         value_name: "archive_template",
         required: false,
         summary: "归档路径模板；不指定则不归档",
-        detail: "  以 / 结尾：表示目录，保留原文件名。\n  以 .[EXT] 结尾：表示完整文件路径。\n  其他情况：最后一段是文件基础名，自动加原扩展名。\n  变量：[YEAR] [MONTH] [DAY] [DATE] [HOUR] [MAKE] [MODEL] [LENS]\n        [GEO] [PARENT] [BASENAME] [HASH] [EXT]\n  缺少取值的变量记为 unknown；字面量方括号写成 [[ 和 ]]。",
+        detail: "  以 / 结尾：表示目录，保留原文件名。\n  以 .[EXT] 结尾：表示完整文件路径。\n  其他情况：最后一段是文件基础名，自动加原扩展名。\n  变量：[YEAR] [MONTH] [DAY] [DATE] [HOUR] [MAKE] [MODEL] [LENS]\n        [GEO] [PARENT] [STEM] [HASH] [EXT]\n  缺少取值的变量记为 unknown；字面量方括号写成 [[ 和 ]]。",
     },
     OptSpec {
         short: "-a",

@@ -1,9 +1,9 @@
-// 归档路径模板，例如 ./DIR/[YEAR]_[MONTH]/[BASENAME]_[HASH].[EXT]
+// 归档路径模板，例如 ./DIR/[YEAR]_[MONTH]/[STEM]_[HASH].[EXT]
 use crate::meta::Meta;
 use std::path::{Path, PathBuf};
 
 const VARS: [&str; 13] = [
-    "YEAR", "MONTH", "DAY", "DATE", "HOUR", "MAKE", "MODEL", "LENS", "GEO", "PARENT", "BASENAME", "HASH", "EXT",
+    "YEAR", "MONTH", "DAY", "DATE", "HOUR", "MAKE", "MODEL", "LENS", "GEO", "PARENT", "STEM", "HASH", "EXT",
 ];
 
 enum Piece {
@@ -101,7 +101,7 @@ impl Template {
                 "LENS" => meta.lens.clone(),
                 "GEO" => Some(if meta.position.is_some() { "geo" } else { "nogeo" }.into()),
                 "PARENT" => os(src.parent().and_then(Path::file_name)),
-                "BASENAME" => os(src.file_stem()),
+                "STEM" => os(src.file_stem()),
                 "HASH" => Some(hash.chars().take(8).collect()),
                 _ => os(src.extension()),
             };
@@ -138,7 +138,7 @@ mod tests {
     #[test]
     fn renders_and_validates() {
         let meta = Meta { taken: Some([2026, 3, 5, 1, 2, 3]), model: Some("A/B".into()), ..Meta::default() };
-        let t = Template::parse("./D/[YEAR]_[MONTH]/[MODEL]/[[x]]_[BASENAME].[EXT]").unwrap();
+        let t = Template::parse("./D/[YEAR]_[MONTH]/[MODEL]/[[x]]_[STEM].[EXT]").unwrap();
         assert_eq!(t.render(Path::new("p/a.jpg"), &meta, ""), PathBuf::from("./D/2026_03/A_B/[x]_a.jpg"));
         assert_eq!(t.root(), PathBuf::from("./D/"));
         let base = Template::parse("out/[DATE]").unwrap();

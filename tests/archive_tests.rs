@@ -117,7 +117,7 @@ fn identical_photos_give_one_point_and_one_copy() {
     let d = Dir::new("dedup");
     sample(&d);
     fs::copy(d.path("in/b.jpg"), d.path("in/dup/renamed.jpg")).unwrap();
-    let text = run_ok(&d, &archive("arc/[BASENAME].[EXT]", &[]), 0);
+    let text = run_ok(&d, &archive("arc/[STEM].[EXT]", &[]), 0);
     assert!(text.contains("内容重复 2 张"), "{text}");
     assert_eq!(count(&d.path("arc"), "jpg"), 2);
     assert!(!d.path("arc/renamed.jpg").exists());

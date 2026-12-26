@@ -47,7 +47,7 @@ locus --undo D:/Photos_20261223_101500_journal.jsonl
 | 模板结尾 | 含义 | `IMG_1.jpg` 的结果 |
 | --- | --- | --- |
 | `arc/[YEAR]/` | 目录，保留原文件名 | `arc/2026/IMG_1.jpg` |
-| `arc/[BASENAME]_[HASH].[EXT]` | 完整文件路径 | `arc/IMG_1_3fa9c21b.jpg` |
+| `arc/[STEM]_[HASH].[EXT]` | 完整文件路径 | `arc/IMG_1_3fa9c21b.jpg` |
 | `arc/[DATE]` | 文件基础名，自动加扩展名 | `arc/2026-11-23.jpg` |
 
 | 变量 | 含义 |
@@ -56,7 +56,7 @@ locus --undo D:/Photos_20261223_101500_journal.jsonl
 | `[MAKE]` `[MODEL]` `[LENS]` | 厂商、机型、镜头 |
 | `[GEO]` | `geo` 或 `nogeo` |
 | `[PARENT]` | 原父文件夹名 |
-| `[BASENAME]` `[EXT]` | 原文件名（不含扩展名）、原扩展名 |
+| `[STEM]` `[EXT]` | 原文件名（不含扩展名）、原扩展名 |
 | `[HASH]` | 文件内容哈希前 8 位 |
 
 缺少取值的变量记为 `unknown`，字面量方括号写成 `[[` 和 `]]`，相对路径以当前目录为基准。
